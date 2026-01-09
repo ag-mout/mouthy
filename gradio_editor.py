@@ -30,6 +30,39 @@ print(f"Loading model from {MODEL_PATH}...")
 model = Model(MODEL_PATH)
 print("Model loaded.")
 
+# Global variable to hold custom phrases
+CUSTOM_VOCAB = []
+
+def load_custom_vocabulary():
+    """
+    Scans the dataset/text directory for corrected texts and updates the global vocabulary.
+    Returns the number of phrases loaded.
+    """
+    global CUSTOM_VOCAB
+    phrases = set()
+    
+    if not os.path.exists(TEXT_DIR):
+        return 0
+
+    for filename in os.listdir(TEXT_DIR):
+        if filename.endswith(".json"):
+            try:
+                with open(os.path.join(TEXT_DIR, filename), "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                    text = data.get("corrected_text", "").strip()
+                    if text:
+                        phrases.add(text)
+            except Exception as e:
+                print(f"Error reading {filename}: {e}")
+    
+    # Sort for consistency
+    CUSTOM_VOCAB = sorted(list(phrases))
+    print(f"Loaded {len(CUSTOM_VOCAB)} custom phrases.")
+    return len(CUSTOM_VOCAB)
+
+# Initial load
+load_custom_vocabulary()
+
 import difflib
 
 # ... (existing imports and config) ...
@@ -68,7 +101,13 @@ def transcribe_audio_rich(audio_filepath):
     wf = wave.open(audio_filepath, "rb")
     
     # Initialize recognizer with word timestamps enabled
-    rec = KaldiRecognizer(model, wf.getframerate())
+    # If we have custom vocab, we inject it here.
+    # Note: Vosk accepts a JSON list of strings as the grammar.
+    if CUSTOM_VOCAB:
+        rec = KaldiRecognizer(model, wf.getframerate(), json.dumps(CUSTOM_VOCAB, ensure_ascii=False))
+    else:
+        rec = KaldiRecognizer(model, wf.getframerate())
+        
     rec.SetWords(True)
 
     results = []
@@ -335,10 +374,27 @@ with gr.Blocks(css=custom_css, title="Mouthy Editor") as demo:
         inputs=[original_text_state, text_editor],
         outputs=[diff_view]
     )
+    
+    # Save Handler
+    def on_save(audio, orig, corr):
+        msg = save_correction(audio, orig, corr)
+        # Auto-reload vocab after saving
+        count = load_custom_vocabulary()
+        return f"{msg} (Vocab size: {count})"
 
     save_btn.click(
-        fn=save_correction,
+        fn=on_save,
         inputs=[audio_output, original_text_state, text_editor],
+        outputs=[status_msg]
+    )
+    
+    # Improve Model (Reload Vocab) Button
+    with gr.Row():
+         improve_btn = gr.Button("Reload Model with Corrections", variant="secondary")
+         
+    improve_btn.click(
+        fn=lambda: f"Model updated. Loaded {load_custom_vocabulary()} phrases.",
+        inputs=[],
         outputs=[status_msg]
     )
 
