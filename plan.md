@@ -1,66 +1,54 @@
-# Transcription Editor Plan
+# Transcription Editor Plan & Status
 
-## Core Requirements
-1. **Click-to-Seek:** Click a word in the text to jump the audio player to that timestamp.
-2. **Karaoke Mode:** Highlight the current word in the text as the audio plays.
-3. **Modification Tracking:** Visually distinguish modified text from the original prediction.
-4. **Dataset Export:** Save the corrected text and audio in a format ready for model retraining (importable by the recognizer).
+## Current Status (Completed Features)
+*   **Vosk Integration:** Real-time transcription using the local Portuguese model.
+*   **Interactive Transcript:** `gr.HTML` component rendering words as clickable `<span>` elements.
+*   **Audio Sync:** Custom JS syncing audio playback with word highlighting (Karaoke mode).
+*   **Diff View:** Visualizing changes between original and corrected text.
+*   **Vocab Adaptation:** "Improve Model" button that reloads the recognizer with a grammar built from saved corrections.
+*   **Data Saving:** Exports audio (WAV) and metadata (JSON) to `dataset/`.
 
-## Proposed Enhancements
-1. **Confidence Heatmap:** Visual indication of low-confidence words (e.g., opacity or color) to guide the reviewer.
-2. **Playback Speed:** Controls to slow down/speed up audio.
-3. **Shortcuts:** Hotkeys for Play/Pause and navigation.
+## Open Issues & Feedback
+1.  **Saving Granularity:** Currently saves the *entire* recording.
+    *   *User Concern:* This might make the model slower/heavier/error-prone if we feed it 30s of audio for a 2s correction.
+    *   *Requirement:* Needs to save only the relevant audio segment matching the text, or we need a way to slice it.
+2.  **Highlighting Visibility:** User reported "can't see matching audio highlighted".
+    *   *Cause:* Likely narrow time windows (words are short) or CSS issues.
+    *   *Fix:* Smarter JS logic (latching) and more aggressive CSS.
 
-## Implementation Strategy (Gradio Prototype)
+## Strategic Review: Gradio vs. Others
+*   **Question:** Is Gradio still the right tool given the need for precise audio slicing and complex "text-to-audio-segment" mapping?
+*   **Analysis:**
+    *   **Gradio Pros:** Fast prototyping, Python-native, "good enough" for simple full-file transcription.
+    *   **Gradio Cons:** 
+        *   **No native Audio Waveform Editor:** We can't easily drag-to-select a region in the standard `gr.Audio` component.
+        *   **State Management:** Syncing a specific text selection (e.g., "words 5-10") to a specific audio slice (e.g., "3.5s - 6.2s") is hard without a custom frontend framework (React/Vue).
+    *   **Alternative (Argilla/Label Studio):**
+        *   **Label Studio:** Has a native "Audio Transcription" interface with regions. You drag a box on the waveform, and type the text for *that box*. This solves the "saving full recording" issue perfectly (each region is a datum).
+        *   **Argilla:** Good for text, but its audio UI is less "region-based" than Label Studio's.
 
-### 1. Backend: Data Extraction
-*   Enable `rec.SetWords(True)` in Vosk.
-*   Extract word-level timestamps: `[{ "word": "example", "start": 0.5, "end": 0.9, "conf": 0.95 }, ...]`
+## Proposed Path Forward
 
-### 2. Frontend: Custom HTML/JS Component
-*   **Transcript Rendering:** Use `gr.HTML` to render words as `<span>` elements with `data-start` and `data-end` attributes.
-*   **Interaction (JS):**
-    *   `onclick` on spans -> updates Audio element `currentTime`.
-    *   `ontimeupdate` on Audio -> toggles `.active` class on corresponding spans.
+### Option A: Stick with Gradio (Fastest Fix)
+1.  **Fix Highlighting:** Improve JS/CSS.
+2.  **Fix Saving:** 
+    *   Instead of "Save", we implement "Save Segments".
+    *   Since we have word timestamps, we can programmatically slice the WAV file into sentence-chunks (e.g., split by silence > 0.5s) and save those as individual files.
+    *   This keeps the dataset clean (short clips) without needing a complex UI.
 
-### 3. Modification & Diffing
-*   **Split View:**
-    *   Top: Clickable/highlightable HTML transcript (Original).
-    *   Bottom: Editable `gr.Textbox` (Correction).
-*   **Visualizing Changes:** Use a diff algorithm to show what changed between the Original and the Correction.
+### Option B: Pivot to Label Studio (Better Long Term)
+1.  Spin up a local Label Studio instance (Docker/Pip).
+2.  Write a script to pre-populate it with Vosk predictions.
+3.  Use their UI for precise region slicing.
+4.  Export from there to train Vosk.
 
-### 4. Saving
-*   Structure:
-    *   `dataset/audio/filename.wav`
-    *   `dataset/metadata.jsonl`: `{"audio": "filename.wav", "text": "corrected text...", "original_vosk": [...]}`
+**Decision:** The user asked to "revisit".
+*   *My Recommendation:* Stick with Gradio for *one more iteration* to try the **"Auto-Slice"** approach. It avoids the massive overhead of learning/hosting Label Studio. If "Auto-Slice" fails to meet the need, then we pivot.
 
----
-
-## Research Task: Existing Tools
-*   **Goal:** Evaluate if an off-the-shelf tool like **Argilla** (or Label Studio, Prodigy) is a better fit than building a custom Gradio interface.
-*   **Key Comparison Points:** Audio support, timestamp alignment features, ease of local setup, Retraining workflow integration.
-
-## Existing Tools Analysis (Argilla & Others)
-
-### Argilla
-*   **Pros:**
-    *   Specifically designed for NLP and AI model improvement.
-    *   Supports multimodal datasets (Text + Audio).
-    *   "Human-in-the-loop" focus aligns perfectly with the goal of improving the recognizer.
-    *   Integrates with Hugging Face, making it easy to share/version datasets.
-*   **Cons:**
-    *   Might be overkill for a simple local script.
-    *   Setup involves a server component (though Docker/Hugging Face Spaces makes this easier).
-    *   Specific "Karaoke mode" (word-level audio syncing) might not be a default out-of-the-box UI component and might require custom configuration or be less "tight" than a custom Gradio JS script.
-
-### Other Options
-*   **Label Studio:** Very powerful, supports audio regions and transcription. Good alternative if Argilla feels too text-focused.
-*   **Prodigy:** Excellent commercial tool, scriptable, but not open source.
-*   **Custom Gradio (Current Plan):**
-    *   **Pros:** precise control over the UI interaction (the click-to-seek and karaoke features), lightweight (just Python + a library), no external server/database to manage.
-    *   **Cons:** Re-inventing the wheel for data management/saving.
-
-### Recommendation
-For the specific requirement of **"Click text and hear matching audio"** and **"Move audio time guide line and highlight matching text"** (Karaoke mode), a **custom Gradio interface** is likely the fastest way to get exactly that interaction without fighting a larger platform's UI constraints. Argilla is great for *managing* the data, but might not have the precise interactive audio player widget described without custom development.
-
-**Decision:** Proceed with the custom Gradio prototype as it directly addresses the specific UI interaction requirements.
+## Next Steps (Gradio Path)
+1.  **Improve Highlighting:** Make it "sticky" (highlight stays until next word starts).
+2.  **Implement Auto-Slicing:** 
+    *   When saving, don't just dump the file.
+    *   Logic: Group words into "utterances" (gaps > X ms).
+    *   Save each utterance as a separate small .wav + .txt pair.
+    *   This solves the "heavy data" problem.
