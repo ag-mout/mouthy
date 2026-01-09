@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import datetime
+import numpy as np
 from vosk import Model, KaldiRecognizer, SetLogLevel
 
 # Set Vosk log level to silence it a bit
@@ -116,11 +117,12 @@ def transcribe_audio_rich(audio_filepath):
     return audio_filepath, full_text, html_content
 
 
-def save_correction(audio_path, original_text, corrected_text):
+def save_correction(audio_data, original_text, corrected_text):
     """
     Saves the audio and the corrected text to the dataset folder.
+    Handles both filepath string and numpy tuple inputs.
     """
-    if not audio_path:
+    if audio_data is None:
         return "Error: No audio to save."
     
     if not corrected_text.strip():
@@ -129,10 +131,38 @@ def save_correction(audio_path, original_text, corrected_text):
     timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     filename = f"recording_{timestamp}"
     
-    # 1. Copy Audio
-    # We use shutil to copy the temp file from Gradio to our dataset dir
+    # 1. Save Audio
     target_audio_path = os.path.join(AUDIO_DIR, f"{filename}.wav")
-    shutil.copy(audio_path, target_audio_path)
+    
+    if isinstance(audio_data, tuple):
+        # Gradio passes (sample_rate, numpy_data)
+        sr, data = audio_data
+        
+        # Ensure data is in the right format for wave (int16)
+        # Gradio audio is often float32 or int16
+        if data.dtype == np.float32:
+            # Scale -1.0 to 1.0 -> -32768 to 32767
+            data = (data * 32767).astype(np.int16)
+        elif data.dtype != np.int16:
+            # Attempt cast if other type
+            data = data.astype(np.int16)
+            
+        with wave.open(target_audio_path, "wb") as wf:
+            # Handle Mono vs Stereo
+            channels = 1
+            if len(data.shape) > 1:
+                channels = data.shape[1]
+                
+            wf.setnchannels(channels)
+            wf.setsampwidth(2) # 16-bit
+            wf.setframerate(sr)
+            wf.writeframes(data.tobytes())
+            
+    elif isinstance(audio_data, str):
+        # Gradio passes a filepath
+        shutil.copy(audio_data, target_audio_path)
+    else:
+        return f"Error: Unknown audio data format: {type(audio_data)}"
     
     # 2. Save Metadata/Text
     # We'll save a JSON file containing the text and metadata
