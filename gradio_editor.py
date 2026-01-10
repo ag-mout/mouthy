@@ -165,10 +165,6 @@ def save_correction_sliced(audio_data, original_text, corrected_text, word_resul
     if audio_data is None:
         return "Error: No audio to save."
     
-    if not word_results:
-        # Fallback if no detailed results available
-        return save_correction(audio_data, original_text, corrected_text)
-
     # 1. Load Audio Data
     sr = 16000 # Default fallback
     audio_np = None
@@ -192,65 +188,23 @@ def save_correction_sliced(audio_data, original_text, corrected_text, word_resul
         except Exception as e:
             return f"Error reading audio file: {e}"
 
-    # 2. Determine Split Points (Group words into utterances)
-    # We'll use a gap of > 0.5s to define a new utterance
-    utterances = []
-    if not word_results: 
-         utterances.append({"start": 0, "end": len(audio_np)/sr, "words": []})
+    # Determine start/end points
+    if not word_results:
+        # Fallback: Save entire file if no words recognized
+        start_sample = 0
+        end_sample = len(audio_np)
     else:
-        current_utt = {"start": word_results[0]["start"], "end": word_results[0]["end"], "words": [word_results[0]]}
+        # Trim to Speech (Start of first word - 0.2s, End of last word + 0.2s)
+        start_time = word_results[0]["start"] - 0.2
+        end_time = word_results[-1]["end"] + 0.2
+        if start_time < 0: start_time = 0
         
-        for i in range(1, len(word_results)):
-            w = word_results[i]
-            gap = w["start"] - current_utt["end"]
-            
-            if gap > 0.8: # 0.8s silence threshold
-                utterances.append(current_utt)
-                current_utt = {"start": w["start"], "end": w["end"], "words": [w]}
-            else:
-                current_utt["end"] = w["end"]
-                current_utt["words"].append(w)
-        utterances.append(current_utt)
-
-    # 3. Save Each Utterance
-    base_timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-    saved_count = 0
-    
-    # Note: We can only save the *Original* text segments accurately because we know their timestamps.
-    # The *Corrected* text is just a big blob. 
-    # STRATEGY: We will save the *Original* sliced audio + text. 
-    # If the user edited the text, we can't easily map the edit to a specific slice without complex alignment.
-    # COMPROMISE: We save the FULL file if there are corrections, but sliced if not? 
-    # BETTER: We save the full file as a "Context" reference, but we ALSO save the slices as "Training Examples".
-    #
-    # Actually, if the user corrected the text, we want that correction.
-    # If the text is drastically different, the timestamps are invalid.
-    #
-    # Let's stick to the user's request: "Saving full recordings makes model slow".
-    # We will save the slices. For the text... we'll try to match the correction to the slice?
-    # That's impossible without alignment.
-    #
-    # NEW PLAN for this function:
-    # Just save the slices based on the *original* timestamps. 
-    # If the user provided a "Corrected Text", we save it as a separate metadata field "full_corrected_text"
-    # associated with the *first* slice, or just save the full file logic if they edited it?
-    #
-    # Let's assume the user corrects *segments*.
-    # Since we can't know which part of the corrected text belongs to which slice, 
-    # we will just save the **FULL** audio for now but trimmed to the start/end of speech.
-    
-    # Wait, the user wants to avoid "heavy" files.
-    # If we trim silence from start/end, that helps.
-    
-    # Let's Implement: "Trimmed Save". 
-    # We find the start of the first word and end of the last word, padding 0.5s.
-    
-    start_time = word_results[0]["start"] - 0.2
-    end_time = word_results[-1]["end"] + 0.2
-    if start_time < 0: start_time = 0
-    
-    start_sample = int(start_time * sr)
-    end_sample = int(end_time * sr)
+        start_sample = int(start_time * sr)
+        end_sample = int(end_time * sr)
+        
+        # Clamp to bounds
+        if end_sample > len(audio_np):
+            end_sample = len(audio_np)
     
     # Slice!
     if len(audio_np.shape) > 1:
@@ -258,7 +212,8 @@ def save_correction_sliced(audio_data, original_text, corrected_text, word_resul
     else:
         sliced_audio = audio_np[start_sample:end_sample]
         
-    # Now save this trimmed version
+    # Now save this version
+    base_timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     filename = f"recording_{base_timestamp}_trimmed"
     target_audio_path = os.path.join(AUDIO_DIR, f"{filename}.wav")
     
